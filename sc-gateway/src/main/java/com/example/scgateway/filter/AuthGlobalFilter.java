@@ -77,6 +77,8 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             // 站内消息 WebSocket：浏览器 WS 无法带 Authorization 头，
             // 升级请求放行到 sc-user，由端点握手时校验 query 中的 token（同一 Redis 会话体系）
             "/user/ws",
+            // 图形验证码：登录页加载，免登录访问
+            "/captcha/image",
             "/actuator/health",
             "/actuator/info",
             // 支付回调由支付服务自身执行 HMAC、时间戳、nonce 和业务幂等校验

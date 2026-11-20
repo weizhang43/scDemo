@@ -5,6 +5,7 @@ import com.curry.model.annotation.OpLog;
 import com.curry.model.auth.AuthConstant;
 import com.curry.model.auth.LoginUser;
 import com.example.scuser.dto.RegisterRequest;
+import com.example.scuser.service.CaptchaService;
 import com.example.scuser.service.LoginLogService;
 import com.example.scuser.service.TokenService;
 import com.example.scuser.service.UserService;
@@ -43,6 +44,9 @@ public class UserController {
     @Autowired
     private LoginLogService loginLogService;
 
+    @Autowired
+    private CaptchaService captchaService;
+
     /**
      * 用户注册（商家/顾客），需要邮箱验证码。
      */
@@ -52,14 +56,21 @@ public class UserController {
     }
 
     /**
-     * 用户登录：校验用户名密码后签发 token 并写入 Redis 会话。
+     * 用户登录：先校验图形验证码，再校验用户名密码后签发 token 并写入 Redis 会话。
      * uType 为登录入口选择的角色，传入时会校验账号类型是否一致。
      */
     @PostMapping("/login")
     public ResponseDto<User> login(@RequestParam("uName") String uName,
                                   @RequestParam("password") String password,
                                   @RequestParam(value = "uType", required = false) Integer uType,
+                                  @RequestParam(value = "captchaKey", required = false) String captchaKey,
+                                  @RequestParam(value = "captchaCode", required = false) String captchaCode,
                                   HttpServletRequest request) {
+        String captchaError = captchaService.verify(captchaKey, captchaCode);
+        if (captchaError != null) {
+            loginLogService.recordLogin(uName, uType, getClientIp(request), 0, captchaError);
+            return ResponseDto.error(captchaError);
+        }
         ResponseDto<User> result = userService.login(uName, password, uType);
         boolean success = ResponseDto.SUCCESS_CODE.equals(result.getCode())
                 && result.getDaoResult() != null;

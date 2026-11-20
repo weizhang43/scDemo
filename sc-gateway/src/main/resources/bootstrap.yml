@@ -33,6 +33,11 @@ spring:
           uri: lb://sc-user
           predicates:
             - Path=/user/**
+        # 图形验证码
+        - id: sc-captcha
+          uri: lb://sc-user
+          predicates:
+            - Path=/captcha/**
         # 订单服务
         - id: sc-order
           uri: lb://sc-order
