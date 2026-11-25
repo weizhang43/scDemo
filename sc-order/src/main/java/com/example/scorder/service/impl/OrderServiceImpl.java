@@ -411,6 +411,34 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     /**
+     * 商家催付：仅待付款(0)订单可催，向下单人推送一条站内支付提醒消息。
+     * 顾客无权调用；幂等——重复催付视为成功。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ResponseDto<Order> remindPay(Integer id, OrderScope scope) {
+        if (id == null) {
+            throw new BusinessException(MSG_ORDER_ID_REQUIRED);
+        }
+        if (scope.isCustomer()) {
+            throw new BusinessException("无权执行催付操作");
+        }
+        Order exists = orderMapper.selectById(id);
+        if (exists == null) {
+            throw new BusinessException(MSG_ORDER_NOT_FOUND);
+        }
+        if (!UN_COMMIT_ORDER_STATUS.equals(exists.getOrderStatus())) {
+            throw new BusinessException("仅待付款订单可以催付");
+        }
+        String orderNo = exists.getOrderNo() != null ? exists.getOrderNo() : String.valueOf(id);
+        messageNotifyHelper.pushAfterCommit(exists.getUId(), MessageNotifyHelper.TYPE_ORDER,
+                "支付提醒",
+                "您的订单 " + orderNo + " 尚未支付，请尽快完成支付。",
+                String.valueOf(id));
+        return ResponseDto.success();
+    }
+
+    /**
      * 发货前置校验：入参、权限、存在性与当前状态（已支付或已发货），不通过抛业务异常。
      */
     private Order loadShippableOrder(Integer id, String shippingCompany, String trackingNo, OrderScope scope) {

@@ -21,8 +21,22 @@ public interface UserService extends IService<User> {
 
     /**
      * 用户登录。expectedUType 非空时校验账号类型与登录入口一致，不一致直接拒绝。
+     * <p>失败会累计 login_fail_count，达到阈值会分级锁定；成功清零计数。</p>
      */
     ResponseDto<User> login(String uName, String password, Integer expectedUType);
+
+    /**
+     * 管理员手动解封：login_fail_count / lock_until / manual_unlock 全部清零。
+     */
+    ResponseDto<User> unlockByAdmin(Integer uId);
+
+    /**
+     * 按用户名累计一次失败计数，并按阈值触发分级锁定。
+     * <p>用于验证码错误、其他前置校验失败等场景（这些场景没有走到密码校验，但属于"登录尝试失败"，应计入锁定窗口）。</p>
+     * <p>账号不存在时不做任何动作，避免暴露账号是否存在。</p>
+     * @return 本次累计后若触发锁定，返回面向用户的提示文案；否则返回 null。
+     */
+    String recordLoginFailure(String uName);
 
     /**
      * 管理员直接新增账号（任意用户类型，免验证码）

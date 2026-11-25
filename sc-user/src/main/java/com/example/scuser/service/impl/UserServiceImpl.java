@@ -11,10 +11,12 @@ import com.curry.model.auth.JwtUtil;
 import com.curry.model.auth.LoginUser;
 import com.example.scuser.dto.RegisterRequest;
 import com.example.scuser.mapper.UserMapper;
+import com.example.scuser.service.MessageService;
 import com.example.scuser.service.UserService;
 import com.example.scuser.util.MailUtil;
 import com.example.scuser.util.PasswordUtil;
 import com.example.scuser.vo.UserExportVO;
+import com.curry.model.auth.AuthConstant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +52,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     /** 6 位数字验证码的取值上界（不含） */
     private static final int CODE_BOUND = 1000000;
 
+    /** 累计失败 5 次进入第一档锁定（10 分钟） */
+    private static final int LOCK_FAIL_THRESHOLD_TEN_MIN = 5;
+    /** 累计失败 10 次进入第二档锁定（30 分钟） */
+    private static final int LOCK_FAIL_THRESHOLD_HALF_HOUR = 10;
+    /** 累计失败 15 次进入第三档锁定（需管理员手动解封） */
+    private static final int LOCK_FAIL_THRESHOLD_PERMANENT = 15;
+    private static final long LOCK_DURATION_TEN_MIN_MS = 10 * 60 * 1000L;
+    private static final long LOCK_DURATION_HALF_HOUR_MS = 30 * 60 * 1000L;
+
+    /** 触发永久锁定时推送给管理员的代办消息类型，前端 MessageCenter 据此分类展示 */
+    private static final String MSG_TYPE_USER_LOCK = "user_lock";
+
     /** 验证码使用安全随机数，避免被预测（S2245） */
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -63,6 +77,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
     @Autowired
     private MailUtil mailUtil;
+
+    @Autowired
+    private MessageService messageService;
 
     @Override
     public ResponseDto<User> register(RegisterRequest request) {
@@ -238,12 +255,34 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 .eq(User::getUName, uName);
         List<User> userList = baseMapper.selectList(queryWrapper);
         User user = userList.isEmpty() ? null : userList.get(0);
-        if (user == null || !PasswordUtil.matches(password, user.getPasswordHash())) {
-            return ResponseDto.error("用户名或密码错误");
+        // 用户不存在：不暴露账号是否存在，统一返回"用户名或密码错误"
+        if (user == null) {
+            return ResponseDto.error("USER_NOT_FOUND", "用户名或密码错误");
+        }
+        // 判定锁定状态（即使密码对也要先看锁）
+        String lockError = checkLocked(user);
+        if (lockError != null) {
+            return ResponseDto.error("USER_LOCKED", lockError);
+        }
+        // 密码校验
+        if (!PasswordUtil.matches(password, user.getPasswordHash())) {
+            String triggerLock = incrementFailAndMaybeLock(user);
+            if (triggerLock != null) {
+                // 本次失败刚好触发阈值，直接返回锁定文案，不再暴露密码对错
+                return ResponseDto.error("USER_LOCKED", triggerLock);
+            }
+            return ResponseDto.error("PASSWORD_WRONG", "用户名或密码错误");
         }
         if (expectedUType != null && !expectedUType.equals(user.getUType())) {
-            return ResponseDto.error("该账号不是" + uTypeName(expectedUType) + "账号，请从"
+            return ResponseDto.error("ROLE_MISMATCH", "该账号不是" + uTypeName(expectedUType) + "账号，请从"
                     + uTypeName(user.getUType()) + "入口登录");
+        }
+        // 成功：清零失败计数（lock_until 不动，因为锁定期内根本走不到这里）
+        if (user.getLoginFailCount() != null && user.getLoginFailCount() > 0) {
+            User clear = new User();
+            clear.setUId(user.getUId());
+            clear.setLoginFailCount(0);
+            baseMapper.updateById(clear);
         }
         String token = JwtUtil.generate(LoginUser.of(user.getUId(), user.getUName(),
                 user.getRealName(), user.getUType()));
@@ -253,6 +292,127 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         user.setPasswordHash(null);
         data.put("user", user);
         return ResponseDto.success(data);
+    }
+
+    @Override
+    public ResponseDto<User> unlockByAdmin(Integer uId) {
+        if (uId == null) {
+            return ResponseDto.error("用户ID不能为空");
+        }
+        User user = baseMapper.selectById(uId);
+        if (user == null) {
+            return ResponseDto.error("用户不存在");
+        }
+        User clear = new User();
+        clear.setUId(uId);
+        clear.setLoginFailCount(0);
+        clear.setLockUntil(0L);
+        clear.setManualUnlock(0);
+        baseMapper.updateById(clear);
+        LOGGER.info("[UserUnlock] 管理员解锁用户 uId={}, uName={}", uId, user.getUName());
+        return ResponseDto.success(null);
+    }
+
+    @Override
+    public String recordLoginFailure(String uName) {
+        if (uName == null || uName.trim().isEmpty()) {
+            return null;
+        }
+        // 账号不存在：不暴露是否存在，不做任何动作
+        User user = baseMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getUName, uName));
+        if (user == null) {
+            return null;
+        }
+        // 已进入永久锁定态：不再累加，避免管理员解封前继续刷计数
+        if (user.getManualUnlock() != null && user.getManualUnlock() == 1) {
+            return null;
+        }
+        return incrementFailAndMaybeLock(user);
+    }
+
+    /**
+     * 锁定状态判定：返回非 null 时表示账号处于锁定窗口内，需阻止登录。
+     * manual_unlock=1 时为永久锁（需管理员解封），否则看 lock_until 是否仍在未来。
+     */
+    private String checkLocked(User user) {
+        if (user.getManualUnlock() != null && user.getManualUnlock() == 1) {
+            return "账号已被锁定，请联系管理员解封";
+        }
+        Long until = user.getLockUntil();
+        if (until != null && until > System.currentTimeMillis()) {
+            long mins = (until - System.currentTimeMillis()) / 60000L + 1L;
+            return "账号已锁定，请 " + mins + " 分钟后重试";
+        }
+        return null;
+    }
+
+    /**
+     * 失败次数累加并根据阈值分级锁定：
+     * 1-4 次仅累加；第 5 次锁 10 分钟；第 10 次锁 30 分钟；第 15 次永久锁并通知管理员。
+     * @return 本次累计后若刚跨过阈值（5/10/15），返回面向用户的锁定文案；未跨阈值返回 null。
+     */
+    private String incrementFailAndMaybeLock(User user) {
+        int count = (user.getLoginFailCount() == null ? 0 : user.getLoginFailCount()) + 1;
+        User update = new User();
+        update.setUId(user.getUId());
+        update.setLoginFailCount(count);
+        if (count >= LOCK_FAIL_THRESHOLD_PERMANENT) {
+            update.setManualUnlock(1);
+            update.setLockUntil(0L);
+            user.setManualUnlock(1);
+            user.setLockUntil(0L);
+            baseMapper.updateById(update);
+            notifyAdminsForManualUnlock(user);
+            return "连续登录失败 " + LOCK_FAIL_THRESHOLD_PERMANENT + " 次，账号已被锁定，请联系管理员解封";
+        }
+        long lockUntil = 0L;
+        int durationMin = 0;
+        if (count >= LOCK_FAIL_THRESHOLD_HALF_HOUR) {
+            lockUntil = System.currentTimeMillis() + LOCK_DURATION_HALF_HOUR_MS;
+            durationMin = 30;
+        } else if (count >= LOCK_FAIL_THRESHOLD_TEN_MIN) {
+            lockUntil = System.currentTimeMillis() + LOCK_DURATION_TEN_MIN_MS;
+            durationMin = 10;
+        }
+        if (lockUntil > 0L) {
+            update.setLockUntil(lockUntil);
+            user.setLockUntil(lockUntil);
+            baseMapper.updateById(update);
+            return "连续登录失败 " + count + " 次，请 " + durationMin + " 分钟后再试";
+        }
+        baseMapper.updateById(update);
+        return null;
+    }
+
+    /**
+     * 触发永久锁定时给所有管理员推送一条代办消息（落库 + WebSocket 在线推送）。
+     */
+    private void notifyAdminsForManualUnlock(User lockedUser) {
+        try {
+            List<User> admins = baseMapper.selectList(new LambdaQueryWrapper<User>()
+                    .eq(User::getUType, AuthConstant.U_TYPE_ADMIN));
+            if (admins == null || admins.isEmpty()) {
+                LOGGER.warn("[UserLock] 没有可通知的管理员，跳过代办推送 uId={}", lockedUser.getUId());
+                return;
+            }
+            String title = "账号待解封";
+            String content = "用户 [" + safeName(lockedUser) + "] 连续登录失败 "
+                    + LOCK_FAIL_THRESHOLD_PERMANENT + " 次，已锁定，等待管理员解封";
+            String bizId = String.valueOf(lockedUser.getUId());
+            for (User admin : admins) {
+                messageService.push(admin.getUId(), MSG_TYPE_USER_LOCK, title, content, bizId);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[UserLock] 推送管理员代办失败 uId={}", lockedUser.getUId(), e);
+        }
+    }
+
+    private static String safeName(User user) {
+        String name = user.getRealName();
+        if (name == null || name.trim().isEmpty()) {
+            name = user.getUName();
+        }
+        return name == null ? "#" + user.getUId() : name;
     }
 
     private String uTypeName(Integer uType) {
@@ -360,7 +520,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<User>()
                 .select(User::getUId, User::getUName, User::getRealName,
                         User::getGender, User::getPhone, User::getBirthday,
-                        User::getEmail, User::getUType)
+                        User::getEmail, User::getUType,
+                        User::getLoginFailCount, User::getLockUntil, User::getManualUnlock)
                 .eq(gender != null, User::getGender, gender)
                 .eq(uType != null, User::getUType, uType)
                 .ge(birthdayStart != null && !birthdayStart.isEmpty(), User::getBirthday, birthdayStart)

@@ -68,8 +68,12 @@ public class UserController {
                                   HttpServletRequest request) {
         String captchaError = captchaService.verify(captchaKey, captchaCode);
         if (captchaError != null) {
-            loginLogService.recordLogin(uName, uType, getClientIp(request), 0, captchaError);
-            return ResponseDto.error(captchaError);
+            // 验证码错误同样视为一次登录失败尝试，累计到锁定窗口
+            String lockError = userService.recordLoginFailure(uName);
+            String returnMsg = lockError != null ? lockError : captchaError;
+            String returnCode = lockError != null ? "USER_LOCKED" : "CAPTCHA_INVALID";
+            loginLogService.recordLogin(uName, uType, getClientIp(request), 0, returnMsg);
+            return ResponseDto.error(returnCode, returnMsg);
         }
         ResponseDto<User> result = userService.login(uName, password, uType);
         boolean success = ResponseDto.SUCCESS_CODE.equals(result.getCode())
@@ -203,6 +207,20 @@ public class UserController {
             return ResponseDto.error("不能删除当前登录账号");
         }
         return userService.deleteByAdmin(id);
+    }
+
+    /**
+     * 管理员手动解封：清零失败计数、锁定截止时间与永久锁定标记。
+     */
+    @OpLog(module = "用户管理", type = OpLog.OpType.UPDATE, description = "解锁用户")
+    @PutMapping("/{id}/unlock")
+    public ResponseDto<User> unlock(
+            @RequestHeader(value = AuthConstant.HEADER_X_USER_TYPE, required = false) Integer opType,
+            @PathVariable("id") Integer id) {
+        if (opType == null || opType != AuthConstant.U_TYPE_ADMIN) {
+            return ResponseDto.error("无权限");
+        }
+        return userService.unlockByAdmin(id);
     }
 
     /**

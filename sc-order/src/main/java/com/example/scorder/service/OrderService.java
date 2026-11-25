@@ -97,6 +97,12 @@ public interface OrderService extends IService<Order> {
     ResponseDto<Order> ship(Integer id, String shippingCompany, String trackingNo, OrderScope scope);
 
     /**
+     * 商家催付：仅待付款(0)订单可催，向下单人推送一条站内支付提醒消息。
+     * 顾客无权调用；幂等——重复催付视为成功。
+     */
+    ResponseDto<Order> remindPay(Integer id, OrderScope scope);
+
+    /**
      * 超时取消：仅当订单仍处于待付款(0)时才流转到取消。
      * 供 MQ 延时消息与定时任务使用 —— 顾客可能已经支付(0→1)，那条延时消息不能再把订单取消掉。
      */

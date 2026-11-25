@@ -307,6 +307,15 @@ public class OrderController {
     }
 
     /**
+     * 商家催付：对待付款订单向下单人推送一条站内支付提醒消息。
+     */
+    @OpLog(module = "订单管理", type = OpLog.OpType.UPDATE, description = "提醒支付")
+    @PostMapping("/remindPay")
+    public ResponseDto<Order> remindPay(@RequestParam("id") Integer id) {
+        return orderService.remindPay(id, OrderScopeResolver.current());
+    }
+
+    /**
      * 物流轨迹（模拟）：按发货时间确定性推导节点，商家与顾客均可查看自己的订单。
      */
     @GetMapping("/logistics/{id}")

@@ -50,6 +50,21 @@ public class User {
     @TableField("u_type")
     private Integer uType;
 
+    /** 累计登录失败次数，登录成功后清零 */
+    @JsonProperty("loginFailCount")
+    @TableField("login_fail_count")
+    private Integer loginFailCount;
+
+    /** 锁定截止毫秒时间戳，0 表示未锁；&gt; now 表示仍在锁定窗口内 */
+    @JsonProperty("lockUntil")
+    @TableField("lock_until")
+    private Long lockUntil;
+
+    /** 1=需管理员手动解封（累计失败达到上限），0=未触发 */
+    @JsonProperty("manualUnlock")
+    @TableField("manual_unlock")
+    private Integer manualUnlock;
+
     /** 逻辑删除标志 0-正常 1-已删除，MyBatis-Plus 自动在 wrapper 查询/更新时过滤 */
     @TableLogic
     @TableField("deleted")

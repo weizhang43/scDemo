@@ -354,7 +354,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "DATE(create_time) as day",
-                        "sum(case when action = 'view' then 1 else 0 end) as viewCount",
+                        "count(distinct case when action = 'view' then knowledge_id end) as viewCount",
                         "sum(case when action = 'favorite' then 1 else 0 end) as favoriteCount",
                         "sum(case when action = 'note' then 1 else 0 end) as noteCount",
                         "sum(case when action = 'master' then 1 else 0 end) as masterCount",
