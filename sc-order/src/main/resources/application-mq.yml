@@ -37,4 +37,7 @@ rocketmq:
   producer:
     group: sc-order-rocketmq-producer-placeholder
     send-message-timeout: 3000
+  # 本地开发/无 RocketMQ 环境时设为 false 可跳过监听器启动，避免因 Name Server 不可达导致服务启动失败
+  listener:
+    enabled: ${ROCKETMQ_LISTENER_ENABLED:true}
 

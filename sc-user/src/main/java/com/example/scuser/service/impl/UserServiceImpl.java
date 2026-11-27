@@ -695,6 +695,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     }
 
     @Override
+    public ResponseDto<Map<String, Object>> statisticsUserDistribution() {
+        List<Map<String, Object>> rows = baseMapper.countGroupByProvince();
+        return ResponseDto.success(rows);
+    }
+
+    @Override
     public void export(String key, Integer gender, String birthdayStart, String birthdayEnd,
                        Integer uType, HttpServletResponse response) throws Exception {
         LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<User>()

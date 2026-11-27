@@ -177,6 +177,16 @@ public class UserController {
         return userService.statisticsOverview();
     }
 
+    /** 管理员驾驶舱：用户省份分布统计 */
+    @GetMapping("/statistics/userDistribution")
+    public ResponseDto<Map<String, Object>> statisticsUserDistribution(
+            @RequestHeader(value = AuthConstant.HEADER_X_USER_TYPE, required = false) Integer uType) {
+        if (uType == null || uType != AuthConstant.U_TYPE_ADMIN) {
+            return ResponseDto.error("无权限");
+        }
+        return userService.statisticsUserDistribution();
+    }
+
     /**
      * 管理员直接新增账号（任意用户类型，免验证码）。
      */

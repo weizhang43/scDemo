@@ -9,6 +9,7 @@ import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -39,6 +40,7 @@ import java.util.Map;
  * 即便消息重复投递也不会重复推进业务，无需额外幂等守卫。
  */
 @Component
+@ConditionalOnProperty(name = "rocketmq.listener.enabled", havingValue = "true", matchIfMissing = true)
 @RocketMQMessageListener(
         topic = PayNotifyMqConst.TOPIC_PAY_NOTIFY,
         selectorExpression = PayNotifyMqConst.TAG_PAY_RESULT,

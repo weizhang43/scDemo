@@ -50,6 +50,10 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
      */
     private static final String NOTE_TYPE = "note";
     /**
+     * 只刷重点笔记题
+     */
+    private static final String IMPORTANT_NOTE_TYPE = "important-note";
+    /**
      * 已忽略类型
      */
     private static final String IGNORED_TYPE = "ignored";
@@ -354,7 +358,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "DATE(create_time) as day",
-                        "count(distinct case when action = 'view' then knowledge_id end) as viewCount",
+                        "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
                         "sum(case when action = 'favorite' then 1 else 0 end) as favoriteCount",
                         "sum(case when action = 'note' then 1 else 0 end) as noteCount",
                         "sum(case when action = 'master' then 1 else 0 end) as masterCount",
@@ -581,9 +585,13 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         if (FAVORITE_TYPE.equals(type)) {
             wrapper.eq(Knowledge::getStatus, COLLECT_STATUS);
         }
-        if (NOTE_TYPE.equals(type)) {
-            List<KnowledgeNote> knowledgeNoteList = knowledgeNoteMapper.selectList(
-                    new LambdaQueryWrapper<KnowledgeNote>().select(KnowledgeNote::getKnowledgeId));
+        if (NOTE_TYPE.equals(type) || IMPORTANT_NOTE_TYPE.equals(type)) {
+            LambdaQueryWrapper<KnowledgeNote> noteWrapper = new LambdaQueryWrapper<KnowledgeNote>()
+                    .select(KnowledgeNote::getKnowledgeId);
+            if (IMPORTANT_NOTE_TYPE.equals(type)) {
+                noteWrapper.eq(KnowledgeNote::getImportant, 1);
+            }
+            List<KnowledgeNote> knowledgeNoteList = knowledgeNoteMapper.selectList(noteWrapper);
             if (CollectionUtils.isNotEmpty(knowledgeNoteList)) {
                 List<Long> idList = knowledgeNoteList.stream().map(KnowledgeNote::getKnowledgeId)
                         .distinct().collect(Collectors.toList());

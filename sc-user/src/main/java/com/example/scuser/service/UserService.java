@@ -6,6 +6,7 @@ import com.example.scuser.dto.RegisterRequest;
 import response.ResponseDto;
 
 import javax.servlet.http.HttpServletResponse;
+import java.util.Map;
 
 public interface UserService extends IService<User> {
 
@@ -78,6 +79,11 @@ public interface UserService extends IService<User> {
      * 管理员驾驶舱：用户总量、按类型构成、今日新增注册数。
      */
     ResponseDto<User> statisticsOverview();
+
+    /**
+     * 管理员驾驶舱：用户按省份分布统计（基于收货地址省份）。
+     */
+    ResponseDto<Map<String, Object>> statisticsUserDistribution();
 
     /**
      * 按查询条件导出用户列表为 Excel（EasyExcel）
