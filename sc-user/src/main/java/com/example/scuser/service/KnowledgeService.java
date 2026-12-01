@@ -21,6 +21,9 @@ public interface KnowledgeService extends IService<Knowledge> {
     /** 按 id 取题（已忽略的不返回），用于恢复上次浏览位置 */
     ResponseDto<Knowledge> getById(Long id, String type);
 
+    /** 按标签取题目列表（含笔记），metric 为 count/favorite/note/mastered/duration，用于统计页下钻 */
+    ResponseDto<Knowledge> listByTag(Integer tag, String metric);
+
     /** 按关键字模糊搜索题干，返回前 20 条；tag 非空时按标签过滤 */
     ResponseDto<Knowledge> search(String keyword, Integer tag, String type);
 
@@ -55,6 +58,21 @@ public interface KnowledgeService extends IService<Knowledge> {
 
     /** 时间维度：近七天每日刷题/收藏/笔记/掌握/耗时统计 */
     ResponseDto<KnowledgeDailyStat> dailyStats();
+
+    /** 单日统计：按指定日期（yyyy-MM-dd）查询刷题/收藏/笔记/掌握/耗时 */
+    ResponseDto<KnowledgeDailyStat> dailyStatByDate(String date);
+
+    /** 某日某类型（view/favorite/mastered）对应的题目列表（含答案与笔记） */
+    ResponseDto<Knowledge> dailyQuestions(String date, String type);
+
+    /** 某日刷题耗时按题目聚合（秒） */
+    ResponseDto<com.curry.model.KnowledgeQuestionTopItem> dailyDurationByQuestion(String date);
+
+    /** 某日已刷题中随机取 5 道（含答案与笔记）；当日刷题数 ≤ 5 时返回空列表 */
+    ResponseDto<Knowledge> dailyRandomPractice(String date);
+
+    /** 学习统计页首屏聚合：近七天 + 标签 + TOP10 + 指定日 + 前一日 */
+    ResponseDto<com.curry.model.KnowledgeStatsOverview> statsOverview(String date);
 
     /** 标签维度：题目数/耗时/收藏/笔记/掌握 统计 */
     ResponseDto<KnowledgeTagDetailStat> tagDetailStats();

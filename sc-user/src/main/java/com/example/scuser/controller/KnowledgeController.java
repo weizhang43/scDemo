@@ -46,6 +46,13 @@ public class KnowledgeController {
         return knowledgeService.getById(id, type);
     }
 
+    /** 按标签取题目列表（含笔记），用于统计页下钻 */
+    @GetMapping("/byTag")
+    public ResponseDto<Knowledge> byTag(@RequestParam("tag") Integer tag,
+                                        @RequestParam(value = "metric", required = false) String metric) {
+        return knowledgeService.listByTag(tag, metric);
+    }
+
     /** 浏览下一题，currentId 为当前题 id，首次传空；tag 为标签筛选 */
     @GetMapping("/next")
     public ResponseDto<Knowledge> next(@RequestParam(value = "currentId", required = false) Long currentId,
@@ -127,6 +134,38 @@ public class KnowledgeController {
         return knowledgeService.dailyStats();
     }
 
+    /** 单日统计：按指定日期（yyyy-MM-dd）查询刷题/收藏/笔记/掌握/耗时 */
+    @GetMapping("/stats/daily/{date}")
+    public ResponseDto<KnowledgeDailyStat> dailyStatByDate(@PathVariable("date") String date) {
+        return knowledgeService.dailyStatByDate(date);
+    }
+
+    /** 学习统计页首屏聚合：近七天 + 标签 + TOP10 + 指定日 + 前一日 */
+    @GetMapping("/stats/overview")
+    public ResponseDto<com.curry.model.KnowledgeStatsOverview> statsOverview(
+            @RequestParam(value = "date", required = false) String date) {
+        return knowledgeService.statsOverview(date);
+    }
+
+    /** 某日某类型（view/favorite/mastered）对应的题目列表（含答案与笔记） */
+    @GetMapping("/stats/daily/{date}/questions")
+    public ResponseDto<Knowledge> dailyQuestions(@PathVariable("date") String date,
+                                                 @RequestParam("type") String type) {
+        return knowledgeService.dailyQuestions(date, type);
+    }
+
+    /** 某日刷题耗时按题目聚合（秒），用于玫瑰图 */
+    @GetMapping("/stats/daily/{date}/durationByQuestion")
+    public ResponseDto<com.curry.model.KnowledgeQuestionTopItem> dailyDurationByQuestion(@PathVariable("date") String date) {
+        return knowledgeService.dailyDurationByQuestion(date);
+    }
+
+    /** 某日已刷题中随机取 5 道（含答案与笔记）；当日刷题数 ≤ 5 时返回空列表 */
+    @GetMapping("/stats/daily/{date}/randomPractice")
+    public ResponseDto<Knowledge> dailyRandomPractice(@PathVariable("date") String date) {
+        return knowledgeService.dailyRandomPractice(date);
+    }
+
     /** 标签维度：题目数/耗时/收藏/笔记/掌握 */
     @GetMapping("/stats/tag")
     public ResponseDto<KnowledgeTagDetailStat> tagDetailStats() {
@@ -139,10 +178,17 @@ public class KnowledgeController {
         return knowledgeService.questionTopStats();
     }
 
-    /** 上报一次刷题耗时（秒） */
+    /** 上报一次刷题耗时（秒），支持 query 参数或 JSON body（页面卸载时 keepalive 兜底） */
     @PostMapping("/viewDuration/{id}")
     public ResponseDto<Void> recordViewDuration(@PathVariable("id") Long id,
-                                                @RequestParam("duration") Integer duration) {
-        return knowledgeService.recordViewDuration(id, duration);
+                                                @RequestParam(value = "duration", required = false) Integer duration,
+                                                @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Integer sec = duration;
+        if (sec == null && body != null && body.get("duration") != null) {
+            try {
+                sec = Integer.parseInt(body.get("duration").toString());
+            } catch (NumberFormatException ignored) {}
+        }
+        return knowledgeService.recordViewDuration(id, sec);
     }
 }

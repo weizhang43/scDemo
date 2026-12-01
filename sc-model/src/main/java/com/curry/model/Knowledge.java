@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.util.Date;
+import java.util.List;
 
 @Data
 @TableName("t_knowledge")
@@ -56,4 +57,8 @@ public class Knowledge {
     /** 当前筛选范围内的题目总数，非持久化字段 */
     @TableField(exist = false)
     private Integer total;
+
+    /** 该题的笔记列表，非持久化字段（按需由 Service 填充） */
+    @TableField(exist = false)
+    private List<KnowledgeNote> notes;
 }

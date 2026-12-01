@@ -23,6 +23,7 @@ import response.ResponseDto;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -118,6 +119,32 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             fillPosition(knowledge, null, type);
         }
         return knowledge == null ? ResponseDto.error("知识点不存在") : ResponseDto.success(knowledge);
+    }
+
+    @Override
+    public ResponseDto<Knowledge> listByTag(Integer tag, String metric) {
+        if (tag == null) {
+            return ResponseDto.error("标签不能为空");
+        }
+        LambdaQueryWrapper<Knowledge> qw = new LambdaQueryWrapper<>();
+        qw.eq(Knowledge::getTag, tag);
+        // mastered 表示已掌握（逻辑删除），其余指标只看未删除的题
+        if ("mastered".equals(metric)) {
+            qw.eq(Knowledge::getDelFlag, DELETED);
+        } else {
+            qw.eq(Knowledge::getDelFlag, NOT_DELETED);
+            if ("favorite".equals(metric)) {
+                qw.eq(Knowledge::getStatus, STATUS_FAVORITE);
+            } else if ("note".equals(metric)) {
+                qw.inSql(Knowledge::getId, "select distinct knowledge_id from t_knowledge_note");
+            } else if ("count".equals(metric)) {
+                // 题目数量：该标签下全部未删除的题
+            }
+        }
+        qw.orderByAsc(Knowledge::getId);
+        List<Knowledge> list = baseMapper.selectList(qw);
+        attachNotes(list);
+        return ResponseDto.success(list);
     }
 
     @Override
@@ -355,41 +382,245 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         cal.add(Calendar.DAY_OF_MONTH, -6);
         Date startDate = cal.getTime();
 
+        // 先初始化 7 天全 0，保证没有行为的日期也能出现在结果里
+        java.text.SimpleDateFormat dayFmt = new java.text.SimpleDateFormat("yyyy-MM-dd");
+        Map<String, KnowledgeDailyStat> byDay = new java.util.LinkedHashMap<>();
+        Calendar c = (Calendar) cal.clone();
+        for (int i = 0; i < 7; i++) {
+            KnowledgeDailyStat s = new KnowledgeDailyStat();
+            s.setDate(c.getTime());
+            s.setCount(0);
+            s.setFavorite(0);
+            s.setNote(0);
+            s.setMastered(0);
+            s.setDuration(0);
+            byDay.put(dayFmt.format(c.getTime()), s);
+            c.add(Calendar.DAY_OF_MONTH, 1);
+        }
+
+        // 学习数/时长/收藏净值/掌握数 来自行为表
         QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "DATE(create_time) as day",
                         "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
-                        "sum(case when action = 'favorite' then 1 else 0 end) as favoriteCount",
-                        "sum(case when action = 'note' then 1 else 0 end) as noteCount",
+                        "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
                         "sum(case when action = 'master' then 1 else 0 end) as masterCount",
-                        "sum(case when action = 'view' then duration else 0 end) as durationSec")
+                        "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
                 .ge("create_time", startDate)
                 .groupBy("DATE(create_time)")
                 .orderByAsc("DATE(create_time)");
-
-        List<Map<String, Object>> rows = knowledgeActionMapper.selectMaps(wrapper);
-        List<KnowledgeDailyStat> list = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            KnowledgeDailyStat stat = new KnowledgeDailyStat();
-            Object day = row.get("day");
-            if (day instanceof java.sql.Date) {
-                stat.setDate(new Date(((java.sql.Date) day).getTime()));
-            } else if (day instanceof java.sql.Timestamp) {
-                stat.setDate(new Date(((java.sql.Timestamp) day).getTime()));
-            } else if (day != null) {
-                try {
-                    stat.setDate(new java.text.SimpleDateFormat("yyyy-MM-dd").parse(day.toString()));
-                } catch (Exception ignored) {}
-            }
-            stat.setCount(toInt(row.get("viewCount"), 0));
-            stat.setFavorite(toInt(row.get("favoriteCount"), 0));
-            stat.setNote(toInt(row.get("noteCount"), 0));
-            stat.setMastered(toInt(row.get("masterCount"), 0));
-            // 耗时（秒），前端按秒展示
-            stat.setDuration(toInt(row.get("durationSec"), 0));
-            list.add(stat);
+        for (Map<String, Object> row : knowledgeActionMapper.selectMaps(wrapper)) {
+            KnowledgeDailyStat stat = byDay.get(dayKey(row.get("day")));
+            if (stat == null) continue;
+            stat.setCount(toInt(getIgnoreCase(row, "viewCount"), 0));
+            stat.setFavorite(Math.max(0, toInt(getIgnoreCase(row, "favoriteCount"), 0)));
+            stat.setMastered(toInt(getIgnoreCase(row, "masterCount"), 0));
+            stat.setDuration(toInt(getIgnoreCase(row, "durationSec"), 0));
         }
+
+        // 笔记数 来自笔记表（删除后数量会同步减少）
+        QueryWrapper<KnowledgeNote> noteWrapper = new QueryWrapper<>();
+        noteWrapper.select("DATE(create_time) as day", "count(*) as noteCount")
+                .ge("create_time", startDate)
+                .groupBy("DATE(create_time)");
+        for (Map<String, Object> row : knowledgeNoteMapper.selectMaps(noteWrapper)) {
+            KnowledgeDailyStat stat = byDay.get(dayKey(row.get("day")));
+            if (stat != null) stat.setNote(toInt(getIgnoreCase(row, "noteCount"), 0));
+        }
+
+        return ResponseDto.success(new ArrayList<>(byDay.values()));
+    }
+
+    /** 把 DATE() 聚合结果统一格式化为 yyyy-MM-dd */
+    private String dayKey(Object day) {
+        if (day == null) return null;
+        try {
+            if (day instanceof java.sql.Date) return new java.text.SimpleDateFormat("yyyy-MM-dd").format((java.sql.Date) day);
+            if (day instanceof java.util.Date) return new java.text.SimpleDateFormat("yyyy-MM-dd").format((java.util.Date) day);
+            return day.toString().substring(0, 10);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    public ResponseDto<KnowledgeDailyStat> dailyStatByDate(String date) {
+        Date[] range = dayRange(date);
+        if (range == null) {
+            return ResponseDto.error("日期格式不正确，应为 yyyy-MM-dd");
+        }
+        return ResponseDto.success(statOfRange(date, range[0], range[1]));
+    }
+
+    /** 聚合 [start, end) 区间内的学习统计，date 仅用于回填 */
+    private KnowledgeDailyStat statOfRange(String date, Date start, Date end) {
+        QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
+        wrapper.select(
+                        "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
+                        "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
+                        "sum(case when action = 'master' then 1 else 0 end) as masterCount",
+                        "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
+                .ge("create_time", start)
+                .lt("create_time", end);
+        List<Map<String, Object>> rows = knowledgeActionMapper.selectMaps(wrapper);
+
+        KnowledgeDailyStat stat = new KnowledgeDailyStat();
+        try {
+            stat.setDate(new java.text.SimpleDateFormat("yyyy-MM-dd").parse(date));
+        } catch (Exception ignored) {}
+        stat.setCount(0);
+        stat.setFavorite(0);
+        stat.setNote(0);
+        stat.setMastered(0);
+        stat.setDuration(0);
+        if (rows != null && !rows.isEmpty()) {
+            Map<String, Object> row = rows.get(0);
+            stat.setCount(toInt(getIgnoreCase(row, "viewCount"), 0));
+            stat.setFavorite(Math.max(0, toInt(getIgnoreCase(row, "favoriteCount"), 0)));
+            stat.setMastered(toInt(getIgnoreCase(row, "masterCount"), 0));
+            stat.setDuration(toInt(getIgnoreCase(row, "durationSec"), 0));
+        }
+        // 笔记数来自笔记表，删除后同步减少
+        QueryWrapper<KnowledgeNote> noteWrapper = new QueryWrapper<>();
+        noteWrapper.ge("create_time", start).lt("create_time", end);
+        stat.setNote(toInt(knowledgeNoteMapper.selectCount(noteWrapper), 0));
+        return stat;
+    }
+
+    @Override
+    public ResponseDto<com.curry.model.KnowledgeStatsOverview> statsOverview(String date) {
+        if (!StringUtils.hasText(date) || dayRange(date) == null) {
+            date = java.time.LocalDate.now().toString();
+        }
+        Date[] range = dayRange(date);
+        Date[] prevRange = dayRange(java.time.LocalDate.parse(date).minusDays(1).toString());
+
+        com.curry.model.KnowledgeStatsOverview overview = new com.curry.model.KnowledgeStatsOverview();
+        overview.setDaily(dailyStats().getDataList());
+        overview.setTag(tagDetailStats().getDataList());
+        KnowledgeQuestionTopStat top = new KnowledgeQuestionTopStat();
+        top.setNoteTop(topByNote());
+        top.setDurationTop(topByDuration());
+        top.setViewTop(topByView());
+        overview.setTop(top);
+        overview.setDay(statOfRange(date, range[0], range[1]));
+        overview.setPrevDay(statOfRange(date, prevRange[0], prevRange[1]));
+        return ResponseDto.success(overview);
+    }
+
+    @Override
+    public ResponseDto<Knowledge> dailyQuestions(String date, String type) {
+        Date[] range = dayRange(date);
+        if (range == null) {
+            return ResponseDto.error("日期格式不正确，应为 yyyy-MM-dd");
+        }
+        if (KnowledgeAction.ACTION_NOTE.equals(type)) {
+            return ResponseDto.success(dailyNotedQuestions(range[0], range[1]));
+        }
+        List<Long> ids = distinctKnowledgeIds(range[0], range[1], type);
+        if (ids.isEmpty()) {
+            return ResponseDto.success(new ArrayList<>());
+        }
+        LambdaQueryWrapper<Knowledge> qw = new LambdaQueryWrapper<>();
+        qw.in(Knowledge::getId, ids).orderByAsc(Knowledge::getId);
+        List<Knowledge> list = baseMapper.selectList(qw);
+        attachNotes(list);
         return ResponseDto.success(list);
+    }
+
+    /** 某日有笔记的题目列表，notes 只挂当日笔记 */
+    private List<Knowledge> dailyNotedQuestions(Date start, Date end) {
+        LambdaQueryWrapper<KnowledgeNote> noteWrapper = new LambdaQueryWrapper<>();
+        noteWrapper.select(KnowledgeNote::getKnowledgeId, KnowledgeNote::getContent,
+                        KnowledgeNote::getImportant, KnowledgeNote::getCreateTime, KnowledgeNote::getId)
+                .ge(KnowledgeNote::getCreateTime, start)
+                .lt(KnowledgeNote::getCreateTime, end)
+                .orderByDesc(KnowledgeNote::getCreateTime);
+        List<KnowledgeNote> notes = knowledgeNoteMapper.selectList(noteWrapper);
+        if (notes.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Map<Long, List<KnowledgeNote>> grouped = notes.stream()
+                .collect(Collectors.groupingBy(KnowledgeNote::getKnowledgeId));
+        LambdaQueryWrapper<Knowledge> qw = new LambdaQueryWrapper<>();
+        qw.in(Knowledge::getId, new ArrayList<>(grouped.keySet())).orderByAsc(Knowledge::getId);
+        List<Knowledge> list = baseMapper.selectList(qw);
+        list.forEach(k -> k.setNotes(grouped.getOrDefault(k.getId(), Collections.emptyList())));
+        return list;
+    }
+
+    @Override
+    public ResponseDto<KnowledgeQuestionTopItem> dailyDurationByQuestion(String date) {
+        Date[] range = dayRange(date);
+        if (range == null) {
+            return ResponseDto.error("日期格式不正确，应为 yyyy-MM-dd");
+        }
+        List<Map<String, Object>> rows = knowledgeActionMapper.durationByKnowledgeInRange(range[0], range[1]);
+        return ResponseDto.success(buildTopItems(rows, "kid", "sec"));
+    }
+
+    @Override
+    public ResponseDto<Knowledge> dailyRandomPractice(String date) {
+        Date[] range = dayRange(date);
+        if (range == null) {
+            return ResponseDto.error("日期格式不正确，应为 yyyy-MM-dd");
+        }
+        List<Long> ids = distinctKnowledgeIds(range[0], range[1], KnowledgeAction.ACTION_VIEW);
+        if (ids.size() <= 5) {
+            return ResponseDto.success(new ArrayList<>());
+        }
+        LambdaQueryWrapper<Knowledge> qw = new LambdaQueryWrapper<>();
+        qw.in(Knowledge::getId, ids).last("ORDER BY RAND() LIMIT 5");
+        List<Knowledge> list = baseMapper.selectList(qw);
+        attachNotes(list);
+        return ResponseDto.success(list);
+    }
+
+    /** 解析 yyyy-MM-dd 为当日 [start, end) 区间；失败返回 null */
+    private Date[] dayRange(String date) {
+        if (!StringUtils.hasText(date)) return null;
+        try {
+            java.time.LocalDate d = java.time.LocalDate.parse(date);
+            Date start = Date.from(d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant());
+            Date end = Date.from(d.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant());
+            return new Date[]{start, end};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 查询指定时间范围内某类行为（view/favorite/master）对应的去重 knowledge_id 集合 */
+    private List<Long> distinctKnowledgeIds(Date start, Date end, String type) {
+        QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
+        wrapper.select("distinct knowledge_id as kid")
+                .ge("create_time", start)
+                .lt("create_time", end);
+        if (KnowledgeAction.ACTION_VIEW.equals(type)) {
+            wrapper.eq("action", KnowledgeAction.ACTION_VIEW).ge("duration", 5);
+        } else if (KnowledgeAction.ACTION_FAVORITE.equals(type)) {
+            wrapper.eq("action", KnowledgeAction.ACTION_FAVORITE);
+        } else if (KnowledgeAction.ACTION_MASTER.equals(type)) {
+            wrapper.eq("action", KnowledgeAction.ACTION_MASTER);
+        } else {
+            return new ArrayList<>();
+        }
+        List<Map<String, Object>> rows = knowledgeActionMapper.selectMaps(wrapper);
+        return rows.stream()
+                .map(r -> toLong(getIgnoreCase(r, "kid")))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+    }
+
+    /** 给题目列表批量挂载笔记（按 knowledge_id 分组） */
+    private void attachNotes(List<Knowledge> list) {
+        if (list == null || list.isEmpty()) return;
+        List<Long> ids = list.stream().map(Knowledge::getId).collect(Collectors.toList());
+        LambdaQueryWrapper<KnowledgeNote> noteWrapper = new LambdaQueryWrapper<>();
+        noteWrapper.in(KnowledgeNote::getKnowledgeId, ids).orderByDesc(KnowledgeNote::getCreateTime);
+        List<KnowledgeNote> notes = knowledgeNoteMapper.selectList(noteWrapper);
+        Map<Long, List<KnowledgeNote>> grouped = notes.stream()
+                .collect(Collectors.groupingBy(KnowledgeNote::getKnowledgeId));
+        list.forEach(k -> k.setNotes(grouped.getOrDefault(k.getId(), Collections.emptyList())));
     }
 
     @Override
@@ -437,10 +668,11 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             }).setNote(toInt(row.get("noteCount"), 0));
         }
 
-        // 耗时：从 t_knowledge_action 中 view 的 duration 按 tag 汇总
+        // 耗时：从 t_knowledge_action 中 view 且 duration>=5 的有效刷题按 tag 汇总
         QueryWrapper<KnowledgeAction> aWrapper = new QueryWrapper<>();
         aWrapper.select("tag", "sum(duration) as durationSec")
                 .eq("action", KnowledgeAction.ACTION_VIEW)
+                .ge("duration", 5)
                 .groupBy("tag");
         for (Map<String, Object> row : knowledgeActionMapper.selectMaps(aWrapper)) {
             Integer tag = toInt(row.get("tag"), 0);
@@ -482,23 +714,10 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         return buildTopItems(rows, "kid", "sec");
     }
 
-    /** 查看次数 TOP10（直接用 t_knowledge.view_count） */
+    /** 查看次数 TOP10：按 action 表统计有效刷题次数（action='view' 且 duration>=5） */
     private List<KnowledgeQuestionTopItem> topByView() {
-        LambdaQueryWrapper<Knowledge> wrapper = new LambdaQueryWrapper<>();
-        wrapper.select(Knowledge::getId, Knowledge::getQuestion, Knowledge::getViewCount)
-                .gt(Knowledge::getViewCount, 0)
-                .orderByDesc(Knowledge::getViewCount)
-                .last("LIMIT 10");
-        List<Knowledge> list = baseMapper.selectList(wrapper);
-        List<KnowledgeQuestionTopItem> items = new ArrayList<>();
-        for (Knowledge k : list) {
-            KnowledgeQuestionTopItem item = new KnowledgeQuestionTopItem();
-            item.setId(k.getId());
-            item.setQuestion(k.getQuestion());
-            item.setValue(k.getViewCount());
-            items.add(item);
-        }
-        return items;
+        List<Map<String, Object>> rows = knowledgeActionMapper.topViewCountByKnowledge();
+        return buildTopItems(rows, "kid", "cnt");
     }
 
     /** 把 group 聚合结果（kid/cnt）拼成带题干与数值的列表 */
