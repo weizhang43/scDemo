@@ -95,7 +95,9 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/user/workReport/**",
             // 其中 /job/** 由 X-Inner-Token 自行校验
             "/user/studyPlan/**",
-            "/user/knowledge/**"
+            "/user/knowledge/**",
+            // 运动打卡：支持匿名访问，匿名 userId=0
+            "/user/sportCheckin/**"
     };
 
     /**
