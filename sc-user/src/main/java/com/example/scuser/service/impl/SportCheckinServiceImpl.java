@@ -3,8 +3,10 @@ package com.example.scuser.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.curry.model.SportCheckin;
+import com.curry.model.SportCheckinSetting;
 import com.curry.model.SysDictData;
 import com.example.scuser.mapper.SportCheckinMapper;
+import com.example.scuser.mapper.SportCheckinSettingMapper;
 import com.example.scuser.mapper.SysDictDataMapper;
 import com.example.scuser.service.SportCheckinService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,8 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import response.ResponseDto;
 
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -36,17 +36,28 @@ public class SportCheckinServiceImpl extends ServiceImpl<SportCheckinMapper, Spo
     private static final int STATUS_NORMAL = 1;
     private static final int STATUS_DELETED = 0;
 
-    /** 补打卡最大回溯天数：0=仅允许当天打卡 */
-    private static final int MAX_RETRO_DAYS = 0;
+    /** 补打卡最大回溯天数：允许补最近 3 天（含今天共 4 个可选日期），补卡可修复断签 */
+    private static final int MAX_RETRO_DAYS = 3;
 
     /** true=模式A 一天多条；false=模式B 一天仅一条 */
     private static final boolean ALLOW_MULTIPLE_PER_DAY = false;
+
+    /** 未自定义时的默认周目标（天） */
+    private static final int DEFAULT_WEEK_GOAL_DAYS = 5;
+    /** 未自定义时的默认月目标（天） */
+    private static final int DEFAULT_MONTH_GOAL_DAYS = 20;
+
+    /** 全局目标设置行固定主键 */
+    private static final int SETTING_ROW_ID = 1;
 
     private static final ZoneId ZONE = ZoneId.of("GMT+8");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;
 
     @Autowired
     private SysDictDataMapper sysDictDataMapper;
+
+    @Autowired
+    private SportCheckinSettingMapper settingMapper;
 
     @Override
     @Transactional
@@ -59,6 +70,9 @@ public class SportCheckinServiceImpl extends ServiceImpl<SportCheckinMapper, Spo
         }
         if (!isSportTypeEnabled(checkin.getSportTypeCode())) {
             return ResponseDto.error("运动类型无效或已停用");
+        }
+        if (checkin.getSportDuration() == null || checkin.getSportDuration() <= 0) {
+            return ResponseDto.error("运动时长必须大于 0 分钟");
         }
         LocalDate checkinLocalDate = toLocalDate(checkin.getCheckinDate());
         if (checkinLocalDate == null) {
@@ -112,23 +126,29 @@ public class SportCheckinServiceImpl extends ServiceImpl<SportCheckinMapper, Spo
                 && !isSportTypeEnabled(checkin.getSportTypeCode())) {
             return ResponseDto.error("运动类型无效或已停用");
         }
+        if (checkin.getSportDuration() != null && checkin.getSportDuration() <= 0) {
+            return ResponseDto.error("运动时长必须大于 0 分钟");
+        }
         if (checkin.getCheckinDate() != null) {
             LocalDate newDate = toLocalDate(checkin.getCheckinDate());
             LocalDate today = LocalDate.now(ZONE);
             if (newDate.isAfter(today)) {
                 return ResponseDto.error("不能改为未来日期");
             }
-            if (ChronoUnit.DAYS.between(newDate, today) > MAX_RETRO_DAYS) {
-                return ResponseDto.error(MAX_RETRO_DAYS == 0 ? "打卡日期不可修改" : "日期超出补打卡范围");
-            }
-            if (!ALLOW_MULTIPLE_PER_DAY && !newDate.equals(toLocalDate(exist.getCheckinDate()))) {
-                Long cnt = baseMapper.selectCount(new LambdaQueryWrapper<SportCheckin>()
-                        .eq(SportCheckin::getUserId, uid)
-                        .eq(SportCheckin::getStatus, STATUS_NORMAL)
-                        .eq(SportCheckin::getCheckinDate, toDate(newDate))
-                        .ne(SportCheckin::getId, exist.getId()));
-                if (cnt != null && cnt > 0) {
-                    return ResponseDto.error("目标日期已有打卡记录");
+            // 日期未变更时（编辑窗口外的旧记录）：跳过补卡窗口与占位校验，仅更新其余字段
+            if (!newDate.equals(toLocalDate(exist.getCheckinDate()))) {
+                if (ChronoUnit.DAYS.between(newDate, today) > MAX_RETRO_DAYS) {
+                    return ResponseDto.error(MAX_RETRO_DAYS == 0 ? "打卡日期不可修改" : "日期超出补打卡范围");
+                }
+                if (!ALLOW_MULTIPLE_PER_DAY) {
+                    Long cnt = baseMapper.selectCount(new LambdaQueryWrapper<SportCheckin>()
+                            .eq(SportCheckin::getUserId, uid)
+                            .eq(SportCheckin::getStatus, STATUS_NORMAL)
+                            .eq(SportCheckin::getCheckinDate, toDate(newDate))
+                            .ne(SportCheckin::getId, exist.getId()));
+                    if (cnt != null && cnt > 0) {
+                        return ResponseDto.error("目标日期已有打卡记录");
+                    }
                 }
             }
             exist.setCheckinDate(toDate(newDate));
@@ -256,7 +276,74 @@ public class SportCheckinServiceImpl extends ServiceImpl<SportCheckinMapper, Spo
         result.put("monthDays", monthDays);
         result.put("totalDuration", totalDuration);
         result.put("totalCount", all.size());
+        Map<String, Integer> goals = effectiveGoals();
+        result.put("weekGoalDays", goals.get("weekGoalDays"));
+        result.put("monthGoalDays", goals.get("monthGoalDays"));
         return ResponseDto.success(result);
+    }
+
+    @Override
+    public ResponseDto<Map<String, Object>> getSetting() {
+        Map<String, Object> result = new HashMap<>(8);
+        result.putAll(effectiveGoals());
+        result.put("retroDays", MAX_RETRO_DAYS);
+        return ResponseDto.success((Object) result);
+    }
+
+    @Override
+    @Transactional
+    public ResponseDto<SportCheckinSetting> saveSetting(SportCheckinSetting setting) {
+        if (setting == null) {
+            return ResponseDto.error("参数不能为空");
+        }
+        int week = setting.getWeekGoalDays() == null ? DEFAULT_WEEK_GOAL_DAYS : setting.getWeekGoalDays();
+        int month = setting.getMonthGoalDays() == null ? DEFAULT_MONTH_GOAL_DAYS : setting.getMonthGoalDays();
+        if (week < 1 || week > 7) {
+            return ResponseDto.error("周目标需在 1-7 天之间");
+        }
+        if (month < 1 || month > 31) {
+            return ResponseDto.error("月目标需在 1-31 天之间");
+        }
+        Date now = new Date();
+        SportCheckinSetting exist = settingMapper.selectById(SETTING_ROW_ID);
+        if (exist == null) {
+            exist = new SportCheckinSetting();
+            exist.setId(SETTING_ROW_ID);
+            exist.setWeekGoalDays(week);
+            exist.setMonthGoalDays(month);
+            exist.setCreateTime(now);
+            exist.setUpdateTime(now);
+            settingMapper.insert(exist);
+        } else {
+            exist.setWeekGoalDays(week);
+            exist.setMonthGoalDays(month);
+            exist.setUpdateTime(now);
+            settingMapper.updateById(exist);
+        }
+        return ResponseDto.success(exist);
+    }
+
+    /** 生效目标：全局设置行（id=1）优先，未设置/表未建回落默认值 */
+    private Map<String, Integer> effectiveGoals() {
+        Integer week = DEFAULT_WEEK_GOAL_DAYS;
+        Integer month = DEFAULT_MONTH_GOAL_DAYS;
+        try {
+            SportCheckinSetting s = settingMapper.selectById(SETTING_ROW_ID);
+            if (s != null) {
+                if (s.getWeekGoalDays() != null) {
+                    week = s.getWeekGoalDays();
+                }
+                if (s.getMonthGoalDays() != null) {
+                    month = s.getMonthGoalDays();
+                }
+            }
+        } catch (Exception e) {
+            // t_sport_checkin_setting 未执行建表 SQL 时会走到这里：静默回落默认目标
+        }
+        Map<String, Integer> goals = new HashMap<>(4);
+        goals.put("weekGoalDays", week);
+        goals.put("monthGoalDays", month);
+        return goals;
     }
 
     @Override
@@ -314,8 +401,8 @@ public class SportCheckinServiceImpl extends ServiceImpl<SportCheckinMapper, Spo
     private Date parseDate(String s) {
         if (!StringUtils.hasText(s)) return null;
         try {
-            return new SimpleDateFormat("yyyy-MM-dd").parse(s);
-        } catch (ParseException e) {
+            return toDate(LocalDate.parse(s, DATE_FMT));
+        } catch (Exception e) {
             return null;
         }
     }

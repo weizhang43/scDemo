@@ -1,6 +1,7 @@
 package com.example.scuser.controller;
 
 import com.curry.model.SportCheckin;
+import com.curry.model.SportCheckinSetting;
 import com.curry.model.annotation.OpLog;
 import com.curry.model.auth.AuthConstant;
 import com.example.scuser.service.SportCheckinService;
@@ -71,5 +72,16 @@ public class SportCheckinController {
     @GetMapping("/typeList")
     public ResponseDto<List<Map<String, Object>>> typeList() {
         return sportCheckinService.typeList();
+    }
+
+    @GetMapping("/setting")
+    public ResponseDto<Map<String, Object>> getSetting() {
+        return sportCheckinService.getSetting();
+    }
+
+    @OpLog(module = "运动打卡", type = OpLog.OpType.UPDATE, description = "保存目标设置")
+    @PutMapping("/setting")
+    public ResponseDto<SportCheckinSetting> saveSetting(@RequestBody SportCheckinSetting setting) {
+        return sportCheckinService.saveSetting(setting);
     }
 }
