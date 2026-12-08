@@ -15,26 +15,26 @@ public interface KnowledgeService extends IService<Knowledge> {
 
     ResponseDto<Knowledge> add(Knowledge knowledge);
 
-    /** 取下一题：优先取 id 大于 currentId 的未删除记录，没有则从头循环；tag 非空时按标签过滤 */
-    ResponseDto<Knowledge> next(Long currentId, Integer tag, String  type);
+    /** 取下一题：优先取 id 大于 currentId 的记录，没有则从头循环；tag 非空时按标签过滤；type 为范围（favorite/note/important-note/today），mastered 为掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
+    ResponseDto<Knowledge> next(Long currentId, Integer tag, String type, String mastered);
 
-    /** 按 id 取题（已忽略的不返回），用于恢复上次浏览位置 */
-    ResponseDto<Knowledge> getById(Long id, String type);
+    /** 按 id 取题，用于恢复上次浏览位置；mastered 为掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
+    ResponseDto<Knowledge> getById(Long id, String type, String mastered);
 
     /** 按标签取题目列表（含笔记），metric 为 count/favorite/note/mastered/duration，用于统计页下钻 */
     ResponseDto<Knowledge> listByTag(Integer tag, String metric);
 
-    /** 按关键字模糊搜索题干，返回前 20 条；tag 非空时按标签过滤 */
-    ResponseDto<Knowledge> search(String keyword, Integer tag, String type);
+    /** 按关键字模糊搜索题干，返回前 20 条；tag 非空时按标签过滤；type/mastered 语义同 next */
+    ResponseDto<Knowledge> search(String keyword, Integer tag, String type, String mastered);
 
-    /** 取上一题：优先取 id 小于 currentId 的未删除记录，没有则回到最后一题；tag 非空时按标签过滤 */
-    ResponseDto<Knowledge> prev(Long currentId, Integer tag, String type);
+    /** 取上一题：优先取 id 小于 currentId 的记录，没有则回到最后一题；type/mastered 语义同 next */
+    ResponseDto<Knowledge> prev(Long currentId, Integer tag, String type, String mastered);
 
-    /** 随机取一题；tag/type 非空时按当前范围过滤 */
-    ResponseDto<Knowledge> random(Integer tag, String type);
+    /** 随机取一题；tag/type/mastered 非空时按当前范围过滤 */
+    ResponseDto<Knowledge> random(Integer tag, String type, String mastered);
 
-    /** 按题号（在当前筛选范围内的序号，从 1 开始）跳转到对应题；越界返回 null */
-    ResponseDto<Knowledge> byIndex(Integer index, Integer tag, String type);
+    /** 按题号（在当前筛选范围内的序号，从 1 开始）跳转到对应题；越界返回 null；type/mastered 语义同 next */
+    ResponseDto<Knowledge> byIndex(Integer index, Integer tag, String type, String mastered);
 
     /** 查看答案时调用，累加查看次数并记录最后查看时间 */
     ResponseDto<Knowledge> view(Long id);

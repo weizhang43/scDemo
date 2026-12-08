@@ -31,19 +31,21 @@ public class KnowledgeController {
         return knowledgeService.add(knowledge);
     }
 
-    /** 按关键字搜索题干，用于输入自动补全；tag 为标签筛选 */
+    /** 按关键字搜索题干，用于输入自动补全；tag 为标签筛选；type/mastered 语义同 next */
     @GetMapping("/search")
     public ResponseDto<Knowledge> search(@RequestParam("keyword") String keyword,
                                          @RequestParam(value = "tag", required = false) Integer tag,
-                                         @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.search(keyword, tag, type);
+                                         @RequestParam(value = "type", required = false) String type,
+                                         @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.search(keyword, tag, type, mastered);
     }
 
-    /** 按 id 取题，用于恢复上次浏览位置 */
+    /** 按 id 取题，用于恢复上次浏览位置；mastered 为掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
     @GetMapping("/{id}")
     public ResponseDto<Knowledge> get(@PathVariable("id") Long id,
-                                      @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.getById(id, type);
+                                      @RequestParam(value = "type", required = false) String type,
+                                      @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.getById(id, type, mastered);
     }
 
     /** 按标签取题目列表（含笔记），用于统计页下钻 */
@@ -53,35 +55,39 @@ public class KnowledgeController {
         return knowledgeService.listByTag(tag, metric);
     }
 
-    /** 浏览下一题，currentId 为当前题 id，首次传空；tag 为标签筛选 */
+    /** 浏览下一题，currentId 为当前题 id，首次传空；tag 为标签筛选；type 为范围（favorite/note/important-note/today），mastered 为掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
     @GetMapping("/next")
     public ResponseDto<Knowledge> next(@RequestParam(value = "currentId", required = false) Long currentId,
                                        @RequestParam(value = "tag", required = false) Integer tag,
-                                       @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.next(currentId, tag, type);
+                                       @RequestParam(value = "type", required = false) String type,
+                                       @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.next(currentId, tag, type, mastered);
     }
 
-    /** 浏览上一题，currentId 为当前题 id；tag 为标签筛选 */
+    /** 浏览上一题，currentId 为当前题 id；type/mastered 语义同 next */
     @GetMapping("/prev")
     public ResponseDto<Knowledge> prev(@RequestParam(value = "currentId", required = false) Long currentId,
                                        @RequestParam(value = "tag", required = false) Integer tag,
-                                       @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.prev(currentId, tag, type);
+                                       @RequestParam(value = "type", required = false) String type,
+                                       @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.prev(currentId, tag, type, mastered);
     }
 
-    /** 随机浏览一题；tag/type 非空时按当前范围过滤 */
+    /** 随机浏览一题；tag/type/mastered 非空时按当前范围过滤 */
     @GetMapping("/random")
     public ResponseDto<Knowledge> random(@RequestParam(value = "tag", required = false) Integer tag,
-                                         @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.random(tag, type);
+                                         @RequestParam(value = "type", required = false) String type,
+                                         @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.random(tag, type, mastered);
     }
 
-    /** 按题号（在当前筛选范围内的序号，从 1 开始）跳转 */
+    /** 按题号（在当前筛选范围内的序号，从 1 开始）跳转；type/mastered 语义同 next */
     @GetMapping("/byIndex")
     public ResponseDto<Knowledge> byIndex(@RequestParam("index") Integer index,
                                           @RequestParam(value = "tag", required = false) Integer tag,
-                                          @RequestParam(value = "type", required = false) String type) {
-        return knowledgeService.byIndex(index, tag, type);
+                                          @RequestParam(value = "type", required = false) String type,
+                                          @RequestParam(value = "mastered", required = false) String mastered) {
+        return knowledgeService.byIndex(index, tag, type, mastered);
     }
 
     /** 查看答案，同时记录查看进度 */

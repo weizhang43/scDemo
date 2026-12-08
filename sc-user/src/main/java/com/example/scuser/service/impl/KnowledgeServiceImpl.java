@@ -55,13 +55,17 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
      */
     private static final String IMPORTANT_NOTE_TYPE = "important-note";
     /**
-     * 已忽略类型
+     * 今日已刷题（行为表当天有效查看记录）
      */
-    private static final String IGNORED_TYPE = "ignored";
+    private static final String TODAY_TYPE = "today";
     /**
-     * 所有题（含已掌握）
+     * 掌握状态参数：已掌握（逻辑删除的题）
      */
-    private static final String ALL_TYPE = "all";
+    private static final String MASTERED_FILTER = "mastered";
+    /**
+     * 掌握状态参数：全部（不区分掌握状态）
+     */
+    private static final String ALL_FILTER = "all";
     /**
      * 已收藏状态
      */
@@ -101,22 +105,22 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     }
 
     @Override
-    public ResponseDto<Knowledge> next(Long currentId, Integer tag, String type) {
+    public ResponseDto<Knowledge> next(Long currentId, Integer tag, String type, String mastered) {
         Long cursor = currentId == null ? 0L : currentId;
-        Knowledge next = selectNextAfter(cursor, tag, type);
+        Knowledge next = selectNextAfter(cursor, tag, type, mastered);
         // 已经刷到最后一题，则回到开头继续循环
         if (next == null) {
-            next = selectNextAfter(0L, tag, type);
+            next = selectNextAfter(0L, tag, type, mastered);
         }
-        fillPosition(next, tag, type);
+        fillPosition(next, tag, type, mastered);
         return next == null ? ResponseDto.error("暂无知识点，请先添加") : ResponseDto.success(next);
     }
 
     @Override
-    public ResponseDto<Knowledge> getById(Long id, String type) {
-        Knowledge knowledge = requireByType(id, type);
+    public ResponseDto<Knowledge> getById(Long id, String type, String mastered) {
+        Knowledge knowledge = requireByType(id, mastered);
         if (knowledge != null) {
-            fillPosition(knowledge, null, type);
+            fillPosition(knowledge, null, type, mastered);
         }
         return knowledge == null ? ResponseDto.error("知识点不存在") : ResponseDto.success(knowledge);
     }
@@ -148,11 +152,11 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     }
 
     @Override
-    public ResponseDto<Knowledge> search(String keyword, Integer tag, String type) {
+    public ResponseDto<Knowledge> search(String keyword, Integer tag, String type, String mastered) {
         if (!StringUtils.hasText(keyword)) {
             return ResponseDto.error("关键字不能为空");
         }
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type)
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered)
                 .like(Knowledge::getQuestion, keyword.trim())
                 .orderByAsc(Knowledge::getId)
                 .last("LIMIT 20");
@@ -164,35 +168,35 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     }
 
     @Override
-    public ResponseDto<Knowledge> prev(Long currentId, Integer tag, String type) {
+    public ResponseDto<Knowledge> prev(Long currentId, Integer tag, String type, String mastered) {
         Long cursor = currentId == null ? Long.MAX_VALUE : currentId;
-        Knowledge prev = selectPrevBefore(cursor, tag, type);
+        Knowledge prev = selectPrevBefore(cursor, tag, type, mastered);
         // 已经刷到第一题，则跳到最后一题
         if (prev == null) {
-            prev = selectPrevBefore(Long.MAX_VALUE, tag, type);
+            prev = selectPrevBefore(Long.MAX_VALUE, tag, type, mastered);
         }
-        fillPosition(prev, tag, type);
+        fillPosition(prev, tag, type, mastered);
         return prev == null ? ResponseDto.error("暂无知识点，请先添加") : ResponseDto.success(prev);
     }
 
     @Override
-    public ResponseDto<Knowledge> random(Integer tag, String type) {
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type);
+    public ResponseDto<Knowledge> random(Integer tag, String type, String mastered) {
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered);
         if (tag != null) {
             wrapper.eq(Knowledge::getTag, tag);
         }
         appendTypeCondition(wrapper, type);
         Knowledge knowledge = baseMapper.selectOne(wrapper.last("ORDER BY RAND() LIMIT 1"));
-        fillPosition(knowledge, tag, type);
+        fillPosition(knowledge, tag, type, mastered);
         return knowledge == null ? ResponseDto.error("暂无知识点，请先添加") : ResponseDto.success(knowledge);
     }
 
     @Override
-    public ResponseDto<Knowledge> byIndex(Integer index, Integer tag, String type) {
+    public ResponseDto<Knowledge> byIndex(Integer index, Integer tag, String type, String mastered) {
         if (index == null || index < 1) {
             return ResponseDto.error("题号不合法");
         }
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type)
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered)
                 .orderByAsc(Knowledge::getId);
         if (tag != null) {
             wrapper.eq(Knowledge::getTag, tag);
@@ -203,7 +207,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         if (knowledge == null) {
             return ResponseDto.error("题号超出范围");
         }
-        fillPosition(knowledge, tag, type);
+        fillPosition(knowledge, tag, type, mastered);
         return ResponseDto.success(knowledge);
     }
 
@@ -770,9 +774,9 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         }
     }
 
-    /** 查询 id 大于 cursor、未删除（tag 非空时同标签）的第一条知识点 */
-    private Knowledge selectNextAfter(Long cursor, Integer tag, String type) {
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type)
+    /** 查询 id 大于 cursor（tag 非空时同标签）且符合 type/mastered 筛选的第一条知识点 */
+    private Knowledge selectNextAfter(Long cursor, Integer tag, String type, String mastered) {
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered)
                 .gt(Knowledge::getId, cursor);
         if (tag != null) {
             wrapper.eq(Knowledge::getTag, tag);
@@ -781,9 +785,9 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         return baseMapper.selectOne(wrapper.orderByAsc(Knowledge::getId).last("LIMIT 1"));
     }
 
-    /** 查询 id 小于 cursor、未删除（tag 非空时同标签）的第一条知识点（按 id 倒序） */
-    private Knowledge selectPrevBefore(Long cursor, Integer tag, String type) {
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type)
+    /** 查询 id 小于 cursor（tag 非空时同标签）且符合 type/mastered 筛选的第一条知识点（按 id 倒序） */
+    private Knowledge selectPrevBefore(Long cursor, Integer tag, String type, String mastered) {
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered)
                 .lt(Knowledge::getId, cursor);
         if (tag != null) {
             wrapper.eq(Knowledge::getTag, tag);
@@ -792,10 +796,11 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         return baseMapper.selectOne(wrapper.orderByDesc(Knowledge::getId).last("LIMIT 1"));
     }
 
-    private LambdaQueryWrapper<Knowledge> baseQueryWrapper(String type) {
+    /** 基础过滤：mastered 决定掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
+    private LambdaQueryWrapper<Knowledge> baseQueryWrapper(String type, String mastered) {
         LambdaQueryWrapper<Knowledge> wrapper = new LambdaQueryWrapper<>();
-        if (!ALL_TYPE.equals(type)) {
-            wrapper.eq(Knowledge::getDelFlag, IGNORED_TYPE.equals(type) ? DELETED : NOT_DELETED);
+        if (!ALL_FILTER.equals(mastered)) {
+            wrapper.eq(Knowledge::getDelFlag, MASTERED_FILTER.equals(mastered) ? DELETED : NOT_DELETED);
         }
         return wrapper;
     }
@@ -817,20 +822,26 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
                 wrapper.in(Knowledge::getId, idList);
             }
         }
+        if (TODAY_TYPE.equals(type)) {
+            Date[] range = todayRange();
+            List<Long> ids = distinctKnowledgeIds(range[0], range[1], KnowledgeAction.ACTION_VIEW);
+            // 今日无有效刷题记录时用不存在的 id 兜底，保证查不到任何题
+            wrapper.in(Knowledge::getId, ids.isEmpty() ? Collections.singletonList(-1L) : ids);
+        }
     }
 
     /** 计算题目在当前筛选范围内的序号与总数，写入瞬态字段 index/total */
-    private void fillPosition(Knowledge knowledge, Integer tag, String type) {
+    private void fillPosition(Knowledge knowledge, Integer tag, String type, String mastered) {
         if (knowledge == null || knowledge.getId() == null) {
             return;
         }
-        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type);
+        LambdaQueryWrapper<Knowledge> wrapper = baseQueryWrapper(type, mastered);
         if (tag != null) {
             wrapper.eq(Knowledge::getTag, tag);
         }
         appendTypeCondition(wrapper, type);
         Long total = baseMapper.selectCount(wrapper);
-        LambdaQueryWrapper<Knowledge> indexWrapper = baseQueryWrapper(type)
+        LambdaQueryWrapper<Knowledge> indexWrapper = baseQueryWrapper(type, mastered)
                 .le(Knowledge::getId, knowledge.getId());
         if (tag != null) {
             indexWrapper.eq(Knowledge::getTag, tag);
@@ -841,7 +852,8 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         knowledge.setTotal(total.intValue());
     }
 
-    private Knowledge requireByType(Long id, String type) {
+    /** 按 id 取题并校验掌握状态与当前筛选一致（mastered-已掌握 / all-全部 / 空-未掌握） */
+    private Knowledge requireByType(Long id, String mastered) {
         if (id == null) {
             return null;
         }
@@ -850,14 +862,22 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             return null;
         }
         Integer delFlag = knowledge.getDelFlag();
-        boolean ignored = delFlag != null && delFlag == DELETED;
-        if (IGNORED_TYPE.equals(type)) {
-            return ignored ? knowledge : null;
+        boolean deleted = delFlag != null && delFlag == DELETED;
+        if (MASTERED_FILTER.equals(mastered)) {
+            return deleted ? knowledge : null;
         }
-        if (ALL_TYPE.equals(type)) {
+        if (ALL_FILTER.equals(mastered)) {
             return knowledge;
         }
-        return ignored ? null : knowledge;
+        return deleted ? null : knowledge;
+    }
+
+    /** 今天 [start, end) 区间，用于"今日已刷题"筛选 */
+    private Date[] todayRange() {
+        java.time.LocalDate d = java.time.LocalDate.now();
+        Date start = Date.from(d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant());
+        Date end = Date.from(d.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant());
+        return new Date[]{start, end};
     }
 
     private Knowledge requireNotDeleted(Long id) {
