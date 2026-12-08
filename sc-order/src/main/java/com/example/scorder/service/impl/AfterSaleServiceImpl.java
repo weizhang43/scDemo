@@ -200,18 +200,22 @@ public class AfterSaleServiceImpl extends ServiceImpl<AfterSaleMapper, AfterSale
     }
 
     /**
-     * 审核前校验：权限、存在性与待审核状态，任一不满足抛业务异常。
+     * 审核前校验：存在性、权限与待审核状态，任一不满足抛业务异常。
+     * 顾客无审核权限；商家只能审含本店商品明细的订单售后单，跨店与不存在同一句提示；管理员/内部调用不限。
      */
     private AfterSale loadAuditable(Integer id, OrderScope scope) {
         if (id == null) {
             throw new BusinessException("售后单ID不能为空");
         }
-        // 顾客无审核权限；商家/管理员/内部调用 scope 为 unrestricted
-        if (!scope.isUnrestricted()) {
+        if (scope.isCustomer()) {
             throw new BusinessException("无权审核售后申请");
         }
         AfterSale record = afterSaleMapper.selectById(id);
         if (record == null) {
+            throw new BusinessException("售后单不存在");
+        }
+        if (scope.isMerchant()
+                && afterSaleMapper.countMerchantItems(record.getOId(), scope.getMerchantId()) == 0) {
             throw new BusinessException("售后单不存在");
         }
         if (AfterSale.STATUS_PENDING != record.getStatus()) {

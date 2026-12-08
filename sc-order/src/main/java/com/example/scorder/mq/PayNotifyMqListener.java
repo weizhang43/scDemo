@@ -68,14 +68,14 @@ public class PayNotifyMqListener implements RocketMQListener<PayNotifyMessage> {
 
         // 还原为 handleNotify 期望的 params Map：
         //  - 字段名与原 HTTP 表单完全一致，PaySignUtil.verify 与 doHandleNotify 无需改动；
-        //  - timestamp 用当前时间：原 timestamp 用于 HTTP 链路防过期，
-        //    MQ 链路 nonce SETNX 已防重放，timestamp 仅满足 validateTimestamp 的存在性校验。
+        //  - timestamp 必须用消息里的原值：它参与了签名，换成当前时间会验签失败；
+        //    validateTimestamp 的 5 分钟窗口在 MQ 正常投递下仍能通过。
         Map<String, String> params = new HashMap<>();
         params.put("payNo", message.getPayNo());
         params.put("transactionId", message.getTransactionId());
         params.put("tradeStatus", message.getTradeStatus());
         params.put("amount", message.getAmount());
-        params.put("timestamp", String.valueOf(System.currentTimeMillis()));
+        params.put("timestamp", message.getTimestamp());
         params.put("nonce", message.getNonce());
         params.put("sign", message.getSign());
 

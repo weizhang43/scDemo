@@ -99,11 +99,13 @@ public class NotifySender {
         params.put("nonce", nonce);
         params.put("sign", PaySignUtil.sign(params, paySecret));
 
+        // timestamp 参与签名，必须原值透传给消费端，否则验签必失败
         PayNotifyMessage payload = new PayNotifyMessage(
                 txn.getTransactionId(),
                 txn.getPayNo(),
                 txn.getAmount().toPlainString(),
                 tradeStatus,
+                params.get("timestamp"),
                 nonce,
                 params.get("sign")
         );

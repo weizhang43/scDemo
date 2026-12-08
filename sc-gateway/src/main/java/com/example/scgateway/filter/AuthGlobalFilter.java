@@ -83,6 +83,9 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/actuator/info",
             // 支付回调由支付服务自身执行 HMAC、时间戳、nonce 和业务幂等校验
             "/order/pay/notify",
+            // 模拟支付网关：商户接口（precreate/query/closeTxn/refund）由 sc-pay 用 HMAC 验签自证身份，
+            // 收银台接口（txn/simulate/renotify）供前端裸访问；sc-order 用 RestTemplate 回调不带 JWT，需放行
+            "/pay/**",
             // 游客只读接口
             "/user/notice/list",
             "/user/notice/login-list",

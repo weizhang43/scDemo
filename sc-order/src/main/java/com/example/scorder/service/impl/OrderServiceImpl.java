@@ -439,7 +439,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
     }
 
     /**
-     * 发货前置校验：入参、权限、存在性与当前状态（已支付或已发货），不通过抛业务异常。
+     * 发货前置校验：入参、存在性、权限与当前状态（已支付或已发货），不通过抛业务异常。
+     * 顾客无发货权限；商家只能发含本店商品明细的订单，跨店与不存在同一句提示；管理员/内部调用不限。
      */
     private Order loadShippableOrder(Integer id, String shippingCompany, String trackingNo, OrderScope scope) {
         if (id == null) {
@@ -448,12 +449,15 @@ public class OrderServiceImpl extends ServiceImpl<OrderMapper, Order> implements
         if (!StringUtils.hasText(shippingCompany) || !StringUtils.hasText(trackingNo)) {
             throw new BusinessException("快递公司与快递单号不能为空");
         }
-        // 顾客无发货权限；商家/管理员/内部调用 scope 为 unrestricted
-        if (!scope.isUnrestricted()) {
+        if (scope.isCustomer()) {
             throw new BusinessException("无权执行发货操作");
         }
         Order exists = orderMapper.selectById(id);
         if (exists == null) {
+            throw new BusinessException(MSG_ORDER_NOT_FOUND);
+        }
+        if (scope.isMerchant()
+                && orderItemMapper.countByOrderAndMerchant(id, scope.getMerchantId()) == 0) {
             throw new BusinessException(MSG_ORDER_NOT_FOUND);
         }
         if (!PLACED_ORDER_STATUS.equals(exists.getOrderStatus())
