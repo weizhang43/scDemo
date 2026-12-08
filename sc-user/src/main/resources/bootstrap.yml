@@ -25,9 +25,9 @@ work-report:
       - name: oms dtc
         path: D:/code/qfkj/oms-d2c-na-backend
   gitlab:
-    base-url: https://gitlab.chervon.com.cn
-    username: zhangwei
-    password: Curry0812
+    base-url:
+    username:
+    password:
 # Spring
 spring:
   # 图片上传大小限制（图片文字识别）
