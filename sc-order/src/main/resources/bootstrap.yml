@@ -27,10 +27,14 @@ spring:
         # 服务注册地址
         server-addr: '@nacos.server-addr@'
         namespace: '@nacos.namespace@'
+        username: '@nacos.username@'
+        password: '@nacos.password@'
       config:
         # 配置中心地址
         server-addr: '@nacos.server-addr@'
         namespace: '@nacos.namespace@'
+        username: '@nacos.username@'
+        password: '@nacos.password@'
         # 配置文件格式
         file-extension: yml
         # 共享配置

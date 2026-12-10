@@ -228,7 +228,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
 
     @Override
     public ResponseDto<Knowledge> toggleFavorite(Long id) {
-        Knowledge exist = requireNotDeleted(id);
+        Knowledge exist = requireExists(id);
         if (exist == null) {
             return ResponseDto.error("知识点不存在");
         }
@@ -256,11 +256,25 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     }
 
     @Override
+    public ResponseDto<Knowledge> unignore(Long id) {
+        Knowledge exist = requireDeleted(id);
+        if (exist == null) {
+            return ResponseDto.error("该题未标记为已掌握");
+        }
+        Knowledge update = new Knowledge();
+        update.setId(id);
+        update.setDelFlag(NOT_DELETED);
+        baseMapper.updateById(update);
+        recordAction(exist, KnowledgeAction.ACTION_UNMASTER, 0);
+        return ResponseDto.success(baseMapper.selectById(id));
+    }
+
+    @Override
     public ResponseDto<KnowledgeNote> addNote(Long knowledgeId, String content) {
         if (!StringUtils.hasText(content)) {
             return ResponseDto.error("笔记内容不能为空");
         }
-        Knowledge exist = requireNotDeleted(knowledgeId);
+        Knowledge exist = requireExists(knowledgeId);
         if (exist == null) {
             return ResponseDto.error("知识点不存在");
         }
@@ -408,7 +422,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
                         "DATE(create_time) as day",
                         "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
                         "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
-                        "sum(case when action = 'master' then 1 else 0 end) as masterCount",
+                        "sum(case when action = 'master' then 1 when action = 'unmaster' then -1 else 0 end) as masterCount",
                         "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
                 .ge("create_time", startDate)
                 .groupBy("DATE(create_time)")
@@ -418,7 +432,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             if (stat == null) continue;
             stat.setCount(toInt(getIgnoreCase(row, "viewCount"), 0));
             stat.setFavorite(Math.max(0, toInt(getIgnoreCase(row, "favoriteCount"), 0)));
-            stat.setMastered(toInt(getIgnoreCase(row, "masterCount"), 0));
+            stat.setMastered(Math.max(0, toInt(getIgnoreCase(row, "masterCount"), 0)));
             stat.setDuration(toInt(getIgnoreCase(row, "durationSec"), 0));
         }
 
@@ -462,7 +476,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         wrapper.select(
                         "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
                         "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
-                        "sum(case when action = 'master' then 1 else 0 end) as masterCount",
+                        "sum(case when action = 'master' then 1 when action = 'unmaster' then -1 else 0 end) as masterCount",
                         "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
                 .ge("create_time", start)
                 .lt("create_time", end);
@@ -481,7 +495,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             Map<String, Object> row = rows.get(0);
             stat.setCount(toInt(getIgnoreCase(row, "viewCount"), 0));
             stat.setFavorite(Math.max(0, toInt(getIgnoreCase(row, "favoriteCount"), 0)));
-            stat.setMastered(toInt(getIgnoreCase(row, "masterCount"), 0));
+            stat.setMastered(Math.max(0, toInt(getIgnoreCase(row, "masterCount"), 0)));
             stat.setDuration(toInt(getIgnoreCase(row, "durationSec"), 0));
         }
         // 笔记数来自笔记表，删除后同步减少
@@ -527,6 +541,10 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         }
         LambdaQueryWrapper<Knowledge> qw = new LambdaQueryWrapper<>();
         qw.in(Knowledge::getId, ids).orderByAsc(Knowledge::getId);
+        // 已掌握列表只保留当前仍为掌握状态的题（取消掌握后同步移出，与掌握数净值一致）
+        if (KnowledgeAction.ACTION_MASTER.equals(type)) {
+            qw.eq(Knowledge::getDelFlag, DELETED);
+        }
         List<Knowledge> list = baseMapper.selectList(qw);
         attachNotes(list);
         return ResponseDto.success(list);
@@ -889,5 +907,21 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             return null;
         }
         return knowledge;
+    }
+
+    private Knowledge requireDeleted(Long id) {
+        if (id == null) {
+            return null;
+        }
+        Knowledge knowledge = baseMapper.selectById(id);
+        if (knowledge == null || knowledge.getDelFlag() == null || knowledge.getDelFlag() != DELETED) {
+            return null;
+        }
+        return knowledge;
+    }
+
+    /** 按 id 取题，不校验掌握状态（已掌握的题同样可以收藏、记笔记） */
+    private Knowledge requireExists(Long id) {
+        return id == null ? null : baseMapper.selectById(id);
     }
 }

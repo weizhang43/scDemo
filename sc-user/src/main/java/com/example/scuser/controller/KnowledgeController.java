@@ -108,6 +108,12 @@ public class KnowledgeController {
         return knowledgeService.ignore(id);
     }
 
+    /** 取消掌握（恢复已忽略的试题） */
+    @PostMapping("/unignore/{id}")
+    public ResponseDto<Knowledge> unignore(@PathVariable("id") Long id) {
+        return knowledgeService.unignore(id);
+    }
+
     @PostMapping("/{id}/note")
     public ResponseDto<KnowledgeNote> addNote(@PathVariable("id") Long id, @RequestBody KnowledgeNote note) {
         return knowledgeService.addNote(id, note == null ? null : note.getContent());

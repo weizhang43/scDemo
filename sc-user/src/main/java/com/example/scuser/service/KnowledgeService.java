@@ -45,6 +45,9 @@ public interface KnowledgeService extends IService<Knowledge> {
     /** 忽略试题，逻辑删除 */
     ResponseDto<Knowledge> ignore(Long id);
 
+    /** 取消掌握，把已忽略（逻辑删除）的试题恢复 */
+    ResponseDto<Knowledge> unignore(Long id);
+
     ResponseDto<KnowledgeNote> addNote(Long knowledgeId, String content);
 
     ResponseDto<KnowledgeNote> updateNote(Long noteId, KnowledgeNote note);

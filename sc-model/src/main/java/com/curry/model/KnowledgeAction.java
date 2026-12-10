@@ -27,6 +27,8 @@ public class KnowledgeAction {
     public static final String ACTION_NOTE = "note";
     /** 行为类型：标记掌握（忽略） */
     public static final String ACTION_MASTER = "master";
+    /** 行为类型：取消掌握（恢复已忽略的题） */
+    public static final String ACTION_UNMASTER = "unmaster";
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
@@ -35,7 +37,7 @@ public class KnowledgeAction {
     @TableField("knowledge_id")
     private Long knowledgeId;
 
-    /** 行为类型 view/favorite/unfavorite/note/master */
+    /** 行为类型 view/favorite/unfavorite/note/master/unmaster */
     @TableField("action")
     private String action;
 
