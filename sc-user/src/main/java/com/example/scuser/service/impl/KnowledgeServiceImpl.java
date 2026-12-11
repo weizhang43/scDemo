@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.curry.model.Knowledge;
 import com.curry.model.KnowledgeAction;
 import com.curry.model.KnowledgeDailyStat;
+import com.curry.model.KnowledgeDayDurationTopItem;
 import com.curry.model.KnowledgeNote;
 import com.curry.model.KnowledgeQuestionTopItem;
 import com.curry.model.KnowledgeQuestionTopStat;
@@ -70,6 +71,13 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
      * 已收藏状态
      */
     private static final Integer COLLECT_STATUS = 2;
+
+    /**
+     * 单日收藏数：当日执行过收藏的题目数（去重），与当日收藏题目下钻列表口径一致。
+     * 不用「收藏 − 取消收藏」净值：历史收藏的题当日取消后又收藏，净值会被抵消成 0
+     */
+    private static final String FAVORITE_COUNT_SQL =
+            "count(distinct case when action = 'favorite' then knowledge_id end) as favoriteCount";
 
     /**
      * 已忽略试题
@@ -416,12 +424,12 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             c.add(Calendar.DAY_OF_MONTH, 1);
         }
 
-        // 学习数/时长/收藏净值/掌握数 来自行为表
+        // 学习数/时长/收藏数/掌握净值 来自行为表
         QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "DATE(create_time) as day",
                         "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
-                        "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
+                        FAVORITE_COUNT_SQL,
                         "sum(case when action = 'master' then 1 when action = 'unmaster' then -1 else 0 end) as masterCount",
                         "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
                 .ge("create_time", startDate)
@@ -475,7 +483,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         QueryWrapper<KnowledgeAction> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "count(distinct case when action = 'view' and duration >= 5 then knowledge_id end) as viewCount",
-                        "sum(case when action = 'favorite' then 1 when action = 'unfavorite' then -1 else 0 end) as favoriteCount",
+                        FAVORITE_COUNT_SQL,
                         "sum(case when action = 'master' then 1 when action = 'unmaster' then -1 else 0 end) as masterCount",
                         "sum(case when action = 'view' and duration >= 5 then duration else 0 end) as durationSec")
                 .ge("create_time", start)
@@ -521,6 +529,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         top.setDurationTop(topByDuration());
         top.setViewTop(topByView());
         overview.setTop(top);
+        overview.setDayDurationTop(topDurationByDay());
         overview.setDay(statOfRange(date, range[0], range[1]));
         overview.setPrevDay(statOfRange(date, prevRange[0], prevRange[1]));
         return ResponseDto.success(overview);
@@ -740,6 +749,20 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     private List<KnowledgeQuestionTopItem> topByView() {
         List<Map<String, Object>> rows = knowledgeActionMapper.topViewCountByKnowledge();
         return buildTopItems(rows, "kid", "cnt");
+    }
+
+    /** 单日耗时 TOP10（秒，按日期） */
+    private List<KnowledgeDayDurationTopItem> topDurationByDay() {
+        List<KnowledgeDayDurationTopItem> items = new ArrayList<>();
+        for (Map<String, Object> row : knowledgeActionMapper.topDurationByDay()) {
+            String day = dayKey(getIgnoreCase(row, "day"));
+            if (day == null) continue;
+            KnowledgeDayDurationTopItem item = new KnowledgeDayDurationTopItem();
+            item.setDate(day);
+            item.setValue(toInt(getIgnoreCase(row, "sec"), 0));
+            items.add(item);
+        }
+        return items;
     }
 
     /** 把 group 聚合结果（kid/cnt）拼成带题干与数值的列表 */

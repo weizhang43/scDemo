@@ -21,6 +21,10 @@ public class KnowledgeStatsOverview {
     @JsonProperty("top")
     private KnowledgeQuestionTopStat top;
 
+    /** 单日学习耗时 TOP10（按日期） */
+    @JsonProperty("dayDurationTop")
+    private List<KnowledgeDayDurationTopItem> dayDurationTop;
+
     /** 指定日期（默认今日）的单日统计 */
     @JsonProperty("day")
     private KnowledgeDailyStat day;
