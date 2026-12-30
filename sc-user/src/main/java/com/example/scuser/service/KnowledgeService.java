@@ -15,6 +15,9 @@ public interface KnowledgeService extends IService<Knowledge> {
 
     ResponseDto<Knowledge> add(Knowledge knowledge);
 
+    /** 按 id 更新知识点答案 */
+    ResponseDto<Knowledge> updateAnswer(Long id, String answer);
+
     /** 取下一题：优先取 id 大于 currentId 的记录，没有则从头循环；tag 非空时按标签过滤；type 为范围（favorite/note/important-note/today），mastered 为掌握状态（mastered-已掌握 / all-全部 / 空-未掌握） */
     ResponseDto<Knowledge> next(Long currentId, Integer tag, String type, String mastered);
 
@@ -56,8 +59,8 @@ public interface KnowledgeService extends IService<Knowledge> {
 
     ResponseDto<KnowledgeNote> listNotes(Long knowledgeId);
 
-    /** 按标签统计总数与已查看题数（view_count > 0 视为已学），用于标签下拉框进度展示 */
-    ResponseDto<KnowledgeTagStat> tagStats();
+    /** 按标签统计总数与已查看题数（view_count > 0 视为已学），mastered/type 过滤口径与刷题查询一致，用于标签下拉框进度展示 */
+    ResponseDto<KnowledgeTagStat> tagStats(String mastered, String type);
 
     /** 时间维度：近七天每日刷题/收藏/笔记/掌握/耗时统计 */
     ResponseDto<KnowledgeDailyStat> dailyStats();

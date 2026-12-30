@@ -31,6 +31,13 @@ public class KnowledgeController {
         return knowledgeService.add(knowledge);
     }
 
+    /** 更新知识点答案，仅修改 answer 字段 */
+    @PutMapping("/{id}/answer")
+    public ResponseDto<Knowledge> updateAnswer(@PathVariable("id") Long id,
+                                               @RequestBody Knowledge knowledge) {
+        return knowledgeService.updateAnswer(id, knowledge == null ? null : knowledge.getAnswer());
+    }
+
     /** 按关键字搜索题干，用于输入自动补全；tag 为标签筛选；type/mastered 语义同 next */
     @GetMapping("/search")
     public ResponseDto<Knowledge> search(@RequestParam("keyword") String keyword,
@@ -134,10 +141,12 @@ public class KnowledgeController {
         return knowledgeService.listNotes(id);
     }
 
-    /** 按标签统计知识点总数与已学习数，用于标签下拉框进度展示 */
+    /** 按标签统计知识点总数与已学习数，mastered/type 过滤口径与刷题查询一致，用于标签下拉框进度展示 */
     @GetMapping("/tagStats")
-    public ResponseDto<KnowledgeTagStat> tagStats() {
-        return knowledgeService.tagStats();
+    public ResponseDto<KnowledgeTagStat> tagStats(
+            @RequestParam(value = "mastered", required = false) String mastered,
+            @RequestParam(value = "type", required = false) String type) {
+        return knowledgeService.tagStats(mastered, type);
     }
 
     /** 时间维度：近七天每日刷题/收藏/笔记/掌握/耗时 */

@@ -98,7 +98,7 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         if (!StringUtils.hasText(knowledge.getAnswer())) {
             return ResponseDto.error("答案不能为空");
         }
-        if (knowledge.getTag() == null || knowledge.getTag() < 1 || knowledge.getTag() > 12) {
+        if (knowledge.getTag() == null || knowledge.getTag() < 1 || knowledge.getTag() > 17) {
             return ResponseDto.error("标签不合法");
         }
         Date now = new Date();
@@ -110,6 +110,26 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
         knowledge.setAddTime(now);
         baseMapper.insert(knowledge);
         return ResponseDto.success(knowledge);
+    }
+
+    @Override
+    public ResponseDto<Knowledge> updateAnswer(Long id, String answer) {
+        if (!StringUtils.hasText(answer)) {
+            return ResponseDto.error("答案不能为空");
+        }
+        Knowledge exist = requireExists(id);
+        if (exist == null) {
+            return ResponseDto.error("知识点不存在");
+        }
+        String safeAnswer = answer.trim();
+        if (safeAnswer.length() > 20000) {
+            return ResponseDto.error("答案内容过长");
+        }
+        Knowledge update = new Knowledge();
+        update.setId(id);
+        update.setAnswer(safeAnswer);
+        baseMapper.updateById(update);
+        return ResponseDto.success(baseMapper.selectById(id));
     }
 
     @Override
@@ -127,10 +147,38 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     @Override
     public ResponseDto<Knowledge> getById(Long id, String type, String mastered) {
         Knowledge knowledge = requireByType(id, mastered);
+        // 单题查询同样要校验 type 筛选，避免收藏范围内取消收藏后刷新仍展示该题
+        if (knowledge != null && !matchesType(knowledge, type)) {
+            knowledge = null;
+        }
         if (knowledge != null) {
             fillPosition(knowledge, null, type, mastered);
         }
         return knowledge == null ? ResponseDto.error("知识点不存在") : ResponseDto.success(knowledge);
+    }
+
+    /** 校验单题是否符合 type 筛选（favorite-已收藏 / note-有笔记 / important-note-重点笔记 / today-今日已刷） */
+    private boolean matchesType(Knowledge knowledge, String type) {
+        if (knowledge == null) {
+            return false;
+        }
+        if (FAVORITE_TYPE.equals(type)) {
+            return knowledge.getStatus() != null && knowledge.getStatus() == COLLECT_STATUS;
+        }
+        if (NOTE_TYPE.equals(type) || IMPORTANT_NOTE_TYPE.equals(type)) {
+            LambdaQueryWrapper<KnowledgeNote> noteWrapper = new LambdaQueryWrapper<KnowledgeNote>()
+                    .eq(KnowledgeNote::getKnowledgeId, knowledge.getId());
+            if (IMPORTANT_NOTE_TYPE.equals(type)) {
+                noteWrapper.eq(KnowledgeNote::getImportant, 1);
+            }
+            return knowledgeNoteMapper.selectCount(noteWrapper) > 0;
+        }
+        if (TODAY_TYPE.equals(type)) {
+            Date[] range = todayRange();
+            List<Long> ids = distinctKnowledgeIds(range[0], range[1], KnowledgeAction.ACTION_VIEW);
+            return ids.contains(knowledge.getId());
+        }
+        return true;
     }
 
     @Override
@@ -337,14 +385,14 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
     }
 
     @Override
-    public ResponseDto<KnowledgeTagStat> tagStats() {
+    public ResponseDto<KnowledgeTagStat> tagStats(String mastered, String type) {
         QueryWrapper<Knowledge> wrapper = new QueryWrapper<>();
         wrapper.select(
                         "tag",
                         "count(*) as total",
-                        "sum(case when view_count > 0 then 1 else 0 end) as learned")
-                .eq("del_flag", NOT_DELETED)
-                .groupBy("tag");
+                        "sum(case when view_count > 0 then 1 else 0 end) as learned");
+        applyTagStatFilters(wrapper, mastered, type);
+        wrapper.groupBy("tag");
         List<KnowledgeTagStat> stats = baseMapper.selectMaps(wrapper).stream().map(row -> {
             KnowledgeTagStat stat = new KnowledgeTagStat();
             stat.setTag(toInt(row.get("tag"), 0));
@@ -353,6 +401,26 @@ public class KnowledgeServiceImpl extends ServiceImpl<KnowledgeMapper, Knowledge
             return stat;
         }).collect(Collectors.toList());
         return ResponseDto.success(stats);
+    }
+
+    /** 标签统计过滤条件：mastered/type 口径与刷题查询（requireByType/appendTypeCondition）保持一致 */
+    private void applyTagStatFilters(QueryWrapper<Knowledge> wrapper, String mastered, String type) {
+        if (MASTERED_FILTER.equals(mastered)) {
+            wrapper.eq("del_flag", DELETED);
+        } else if (!ALL_FILTER.equals(mastered)) {
+            wrapper.eq("del_flag", NOT_DELETED);
+        }
+        if (FAVORITE_TYPE.equals(type)) {
+            wrapper.eq("status", COLLECT_STATUS);
+        } else if (NOTE_TYPE.equals(type)) {
+            wrapper.inSql("id", "select distinct knowledge_id from t_knowledge_note");
+        } else if (IMPORTANT_NOTE_TYPE.equals(type)) {
+            wrapper.inSql("id", "select distinct knowledge_id from t_knowledge_note where important = 1");
+        } else if (TODAY_TYPE.equals(type)) {
+            Date[] range = todayRange();
+            List<Long> ids = distinctKnowledgeIds(range[0], range[1], KnowledgeAction.ACTION_VIEW);
+            wrapper.in("id", ids.isEmpty() ? Collections.singletonList(-1L) : ids);
+        }
     }
 
     /** selectMaps 返回的聚合列可能是 String/Number，统一转 int */

@@ -57,6 +57,10 @@ spring:
           uri: lb://sc-pay
           predicates:
             - Path=/pay/**
+      # 全局转发超时（未在路由 metadata 中覆盖时生效）
+      httpclient:
+        connect-timeout: 5000
+        response-timeout: 15s
       # 跨域配置
       default-filters:
         - DedupeResponseHeader=Vary Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_UNIQUE
